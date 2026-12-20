@@ -45,3 +45,13 @@ class IndexTests(unittest.TestCase):
         title = safe_title("[a](url) | 新規\n# タイトル")
         for char in "[|\n#":
             self.assertNotIn(char, title)
+
+    def test_windows_minutes_correct_fallback_on_retry(self):
+        data = "# 読書会の日程\r\n\r\n分類：動作テスト\r\n\r\n[原文](a.md)\r\n"
+        entry = recording(self.new.stem, data)
+        self.assertEqual(entry.category, "動作テスト")
+        original = update("", Entry(entry.stem, entry.title, "その他"), False)
+        corrected = update(original, entry, False)
+        self.assertIn("動作テスト（1件）", corrected)
+        self.assertNotIn("その他（", corrected)
+        self.assertEqual(corrected, update(corrected, entry, False))

@@ -37,7 +37,7 @@ def recording(stem, markdown):
     if not markdown:
         return Entry(stem, "原文のみ", "原文のみ")
     heading = markdown.splitlines()[0].removeprefix("# ").strip()
-    found = re.search(r"^分類：(.+)$", markdown, re.M)
+    found = re.search(r"^分類：([^\r\n]+)", markdown, re.M)
     category = found[1] if found and found[1] in get_args(Category) else "その他"
     return Entry(stem, safe_title(heading), category)
 
@@ -96,7 +96,9 @@ def update(text, entry, by_date):
     if block and _render(entries, by_date) != block:
         raise ValueError("index edited")
     old = entries.get(entry.stem)
-    if not old or old.category == "原文のみ":
+    if not old or old.category == "原文のみ" or (
+            not by_date and old.category == "その他" and old.title == entry.title
+            and entry.category != "原文のみ"):
         entries[entry.stem] = entry
     output = before + START + "\n" + _render(entries, by_date) + "\n" + END + after
     return output.replace("\n", newline)

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import minutes
+import meeting_index
 
 
 class MinutesTests(unittest.TestCase):
@@ -24,6 +25,8 @@ class MinutesTests(unittest.TestCase):
 
     def test_separate_document(self):
         target = minutes.generate(self.source)
+        entry = meeting_index.recording(self.source.stem, target.read_bytes().decode("utf-8"))
+        self.assertEqual(entry.category, "会議・打ち合わせ")
         self.assertEqual(target.stem, self.source.stem + "_議事録")
         text = target.read_text(encoding="utf-8")
         self.assertTrue(text.startswith("# 来週の資料配布\n\n分類：会議・打ち合わせ"))
