@@ -18,6 +18,7 @@ class MinutesTests(unittest.TestCase):
         client = self.enterContext(patch.object(minutes, "OpenAI")).return_value
         self.parse = client.__enter__.return_value.responses.parse
         self.parse.return_value = SimpleNamespace(status="completed", output_parsed=minutes.Minutes(
+            title="来週の資料配布", category="会議・打ち合わせ",
             summary=["資料の配布について確認した。"], decisions=[], pending=[],
             tasks=[minutes.Task(action="資料を配布する", owner=None, deadline="来週")]))
 
@@ -25,6 +26,7 @@ class MinutesTests(unittest.TestCase):
         target = minutes.generate(self.source)
         self.assertEqual(target.stem, self.source.stem + "_議事録")
         text = target.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# 来週の資料配布\n\n分類：会議・打ち合わせ"))
         self.assertIn("## 決定事項\n\n記録なし", text)
         self.assertIn("- [ ] 資料を配布する（担当：未定、期限：来週）", text)
         self.assertEqual(self.parse.call_args.kwargs["input"], self.original)

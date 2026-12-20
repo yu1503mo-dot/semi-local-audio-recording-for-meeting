@@ -204,7 +204,7 @@ class Session:
 class TranscriberApp:
     def __init__(self, root):
         self.root = root
-        root.title("音声文字起こし v1.0.1")
+        root.title("音声文字起こし v1.0.2")
         root.geometry("940x690")
         self.events = queue.Queue()
         self.session = None
@@ -449,7 +449,7 @@ class TranscriberApp:
                 if kind == "backup_error":
                     self.closing = False
                     self.resend.config(state="normal")
-                    self.backup_label.config(text="未送信 ｜ " + value)
+                    self.backup_label.config(text="要確認 ｜ " + value)
                 elif value:
                     self.backup_label.config(text=value)
                 else:
@@ -475,7 +475,12 @@ class TranscriberApp:
                 self.status.config(text="停止中")
                 self.file.config(text=f"保存先 ｜ {self.path.name}" if self.path else "保存ファイルなし")
                 if kind == "minutes":
-                    self.status.config(text="原文と議事録を保存しました")
+                    try:
+                        with value.open(encoding="utf-8") as saved:
+                            title = saved.readline().strip().removeprefix("# ")
+                    except (OSError, UnicodeError):
+                        title = value.name
+                    self.status.config(text="原文と議事録を保存しました ｜ " + title)
                     self.file.config(text=f"原文 ｜ {self.path.name}\n議事録 ｜ {value.name}")
                 elif kind == "minutes_error":
                     self.closing = False

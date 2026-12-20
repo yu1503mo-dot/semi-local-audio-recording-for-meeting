@@ -31,7 +31,7 @@ def show(root, refresh):
           "トークンは Windows 資格情報に保存されます。OpenAI のキーは使用できません。")
     ttk.Button(body, text="GitHubでトークンを作成", command=lambda:
                webbrowser.open("https://github.com/settings/personal-access-tokens/new")).pack(anchor="w")
-    label("送信先は既定ブランチの meetings/ です。参加者の同意・共有メンバーを確認し、"
+    label("既定ブランチの meetings/ に保存し、直下と meetings/ の README.md の一覧を更新します。参加者の同意・共有メンバーを確認し、"
           "後から公開に変更しないでください。オフにして保存すると送信を停止します。")
     status = label("")
     try:

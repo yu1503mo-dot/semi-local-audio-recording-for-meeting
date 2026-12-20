@@ -42,9 +42,9 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.api.call_count, 4)
 
     def test_retry_partial(self):
-        self.api.side_effect = [self.info, {"content": "aGVsbG8="}, self.info, None, {}]
+        self.api.side_effect = [self.info, {"content": "aGVsbG8="}, self.info, None, {}] + [self.info, None, {}]*2
         self.assertIn("2件", backup.send(self.paths))
-        call = self.api.call_args.args
+        call = self.api.call_args_list[4].args
         self.assertIn("/contents/meetings/", call[1])
         self.assertEqual(base64.b64decode(call[2]["content"]), b"hello")
 
@@ -67,7 +67,7 @@ class BackupTests(unittest.TestCase):
         self.enterContext(patch.object(app.sd, "query_devices", return_value=[]))
         self.enterContext(patch("api_keys.load", return_value=app.api_keys.Credential("mock")))
         generated = self.enterContext(patch("minutes.generate", return_value=self.paths[1]))
-        self.api.side_effect = [self.info, None, {}, self.info, None, {}]
+        self.api.side_effect = [self.info, None, {}]*4
         ui = app.TranscriberApp(root)
         ui.session = SimpleNamespace(dropped=0)
         ui.events.put(("file", self.paths[0]))
@@ -78,4 +78,16 @@ class BackupTests(unittest.TestCase):
             time.sleep(0.01)
         generated.assert_called_once_with(self.paths[0], 0)
         self.assertIn("完了", ui.backup_label.cget("text"))
-        self.assertEqual(self.api.call_count, 6)
+        self.assertEqual(self.api.call_count, 12)
+        self.assertTrue(self.api.call_args_list[8].args[1].endswith("/contents/README.md"))
+        self.assertTrue(self.api.call_args_list[11].args[1].endswith("/meetings/README.md"))
+
+    def test_index_conflict_refreshes_sha(self):
+        def read(sha):
+            return dict(type="file", encoding="base64", sha=sha,
+                        content=base64.b64encode(sha.encode()).decode())
+        self.api.side_effect = [self.info, read("before"), backup.Conflict(), self.info, read("after"), {}]
+        backup.update_index(self.config, "mock", backup.meeting_index.recording(self.paths[0].stem, ""), False)
+        payload = self.api.call_args.args[2]
+        self.assertEqual(payload["sha"], "after")
+        self.assertTrue(base64.b64decode(payload["content"]).startswith(b"after"))
