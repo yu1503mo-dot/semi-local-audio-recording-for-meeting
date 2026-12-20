@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import sys
+import backup
+import backup_dialog
 from importlib.util import find_spec
 import queue
 import threading
@@ -17,7 +20,9 @@ import webrtcvad
 import api_keys
 from key_dialog import KeyDialog
 
-OUTPUT = Path(__file__).resolve().parent / "meetings"
+FROZEN = getattr(sys, "frozen", False)
+OUTPUT = (Path(os.environ["LOCALAPPDATA"]) / "MeetingTranscriber" if FROZEN
+          else Path(__file__).resolve().parent) / "meetings"
 RATE = 16000
 BLOCK = 0.2
 PC, MIC = "PC再生音声", "マイク"
@@ -195,7 +200,7 @@ class TranscriberApp:
     def __init__(self, root):
         self.root = root
         root.title("音声文字起こし")
-        root.geometry("880x650")
+        root.geometry("940x690")
         self.events = queue.Queue()
         self.session = None
         self.closing = False
@@ -215,8 +220,10 @@ class TranscriberApp:
             box.bind("<<ComboboxSelected>>", self.configure)
             return box
         self.source = choice("入力", [BOTH, PC, MIC], 22)
-        self.model = choice("モデル", ["gpt-transcribe", "gpt-4o-transcribe",
-                                      "gpt-4o-mini-transcribe", "base", "small", "medium"], 25)
+        models = ["gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"]
+        if not FROZEN:
+            models.extend(["base", "small", "medium"])
+        self.model = choice("モデル", models, 25)
         self.start_button = ttk.Button(row, text="開始", command=self.start)
         self.start_button.pack(side="left", padx=4)
         self.stop_button = ttk.Button(row, text="停止", command=self.stop, state="disabled")
@@ -236,6 +243,18 @@ class TranscriberApp:
         self.settings = ttk.Button(row, text="APIキー設定", command=self.open_settings)
         self.settings.pack(side="right", padx=6)
         self.generating = False
+        self.sending = False
+        self.backup_files = []
+        row = ttk.Frame(panel)
+        row.pack(fill="x")
+        self.backup_button = ttk.Button(row, text="バックアップ設定",
+            command=lambda: backup_dialog.show(root, self.refresh_backup))
+        self.backup_button.pack(side="left")
+        self.resend = ttk.Button(row, text="再送", command=self.send_backup, state="disabled")
+        self.resend.pack(side="right")
+        self.backup_label = ttk.Label(row, wraplength=670)
+        self.backup_label.pack(side="left", padx=8)
+        self.refresh_backup()
         def label(color):
             widget = ttk.Label(panel, foreground=color, wraplength=810)
             widget.pack(anchor="w", pady=2)
@@ -253,6 +272,30 @@ class TranscriberApp:
         self.configure()
         self.check_expiry()
         root.after(80, self.poll)
+
+    def refresh_backup(self):
+        try:
+            cfg = backup.settings()
+            msg = "自動保存先 ｜ " + cfg["repo"] if cfg and cfg["enabled"] else "GitHubへの自動保存はオフです"
+        except Exception:
+            msg = "バックアップ設定を読み取れません"
+        self.backup_label.config(text=msg)
+
+    def send_backup(self):
+        self.sending = True
+        for widget in (self.start_button, self.backup_button, self.resend, self.retry):
+            widget.config(state="disabled")
+        self.backup_label.config(text="バックアップ設定を確認中…")
+        def worker():
+            try:
+                result = backup.send(self.backup_files)
+            except backup.BackupError as exc:
+                self.events.put(("backup_error", str(exc)))
+            except Exception:
+                self.events.put(("backup_error", "GitHubへの保存に失敗しました。設定と接続を確認してください。"))
+            else:
+                self.events.put(("backup_done", result))
+        threading.Thread(target=worker).start()
 
     def open_settings(self):
         KeyDialog(self.root, self.model.get(), self.refresh_key)
@@ -303,6 +346,9 @@ class TranscriberApp:
                 return
         self.session = Session(self.model.get(), self.source.get(),
                                self.devices[self.mic.get()], self.events)
+        self.backup_button.config(state="disabled")
+        self.resend.config(state="disabled")
+        self.refresh_backup()
         for w in (self.source, self.mic, self.model, self.start_button, self.auto_box, self.retry, self.settings):
             w.config(state="disabled")
         self.stop_button.config(state="normal")
@@ -321,7 +367,10 @@ class TranscriberApp:
             self.status.config(text="停止処理中…残りの音声を認識・保存しています")
 
     def close(self):
-        if self.generating:
+        if self.sending:
+            self.closing = True
+            self.status.config(text="バックアップ完了後に終了します…")
+        elif self.generating:
             self.closing = True
             self.status.config(text="議事録を保存してから終了します…")
         elif self.session:
@@ -334,6 +383,8 @@ class TranscriberApp:
         if self.generating or self.session or not self.path:
             return
         self.generating = True
+        self.backup_button.config(state="disabled")
+        self.resend.config(state="disabled")
         self.retry.config(state="disabled")
         self.status.config(text="原文保存済み ｜ クラウドで議事録を作成中…")
         for w in (self.start_button, self.auto_box, self.source, self.model, self.mic, self.settings):
@@ -362,6 +413,23 @@ class TranscriberApp:
             elif kind == "file":
                 self.path = value
                 self.file.config(text=f"自動保存中 ｜ {value.name}")
+            elif kind in ("backup_done", "backup_error"):
+                self.sending = False
+                self.start_button.config(state="normal")
+                self.backup_button.config(state="normal")
+                if self.can_retry:
+                    self.retry.config(state="normal")
+                if kind == "backup_error":
+                    self.closing = False
+                    self.resend.config(state="normal")
+                    self.backup_label.config(text="未送信 ｜ " + value)
+                elif value:
+                    self.backup_label.config(text=value)
+                else:
+                    self.refresh_backup()
+                if self.closing:
+                    self.root.destroy()
+                    return
             elif kind in ("done", "minutes", "minutes_error"):
                 if kind == "done":
                     self.dropped = self.session.dropped * BLOCK
@@ -391,6 +459,12 @@ class TranscriberApp:
                     self.status.config(text="文字起こしエラー")
                     self.closing = False
                     messagebox.showerror("文字起こしエラー", value)
+                if self.path:
+                    self.can_retry = kind == "minutes_error"
+                    self.backup_files = [self.path] + ([value] if kind == "minutes" else [])
+                    self.send_backup()
+                    continue
+                self.backup_button.config(state="normal")
                 if self.closing:
                     self.root.destroy()
                     return
@@ -401,5 +475,13 @@ class TranscriberApp:
 
 if __name__ == "__main__":
     window = tk.Tk()
+    if "--smoke-test" in sys.argv:
+        window.withdraw()
+        import minutes, loopback, api_transcriber
+        from openai import OpenAI
+        with OpenAI(api_key="offline-test") as client:
+            assert client.audio.transcriptions and client.responses
+        Speech()
+        window.after(300, window.destroy)
     TranscriberApp(window)
     window.mainloop()

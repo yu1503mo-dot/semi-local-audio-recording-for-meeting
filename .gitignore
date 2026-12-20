@@ -19,3 +19,7 @@ venv/
 起動文.txt
 Thumbs.db
 desktop.ini
+build/
+dist/
+*.spec
+*.exe
