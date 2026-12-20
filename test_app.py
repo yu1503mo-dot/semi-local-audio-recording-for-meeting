@@ -8,13 +8,38 @@ from unittest.mock import patch
 import numpy as np
 import app
 import api_transcriber
+import output_audio
+
+
+class AudioWarningTests(unittest.TestCase):
+    def test_endpoint_states(self):
+        import ctypes as ct
+
+        def simulate(obj, slot, types=(), *args):
+            if slot == 15:
+                ct.cast(args[0], ct.POINTER(ct.c_int))[0] = muted
+            elif slot == 9:
+                ct.cast(args[0], ct.POINTER(ct.c_float))[0] = volume
+
+        with patch.object(output_audio.ct.windll, "ole32") as ole, patch.object(
+                output_audio, "_invoke", side_effect=simulate):
+            ole.CoInitialize.return_value = ole.CoCreateInstance.return_value = 0
+            for muted, volume, expected in [(1, 0.5, "ミュート中"), (0, 0, "音量が0"), (0, 0.5, "")]:
+                result = output_audio.output_warning()
+                if expected:
+                    self.assertIn(expected, result)
+                else:
+                    self.assertEqual("", result)
+            ole.CoCreateInstance.return_value = -1
+            self.assertIn("確認できません", output_audio.output_warning())
+            self.assertEqual(ole.CoUninitialize.call_count, 4)
 
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.enterContext(patch.object(app, "OUTPUT", Path(tmp.name)))
+        self.enterContext(patch.object(app, "OUTPUT", Path(tmp.name) / "MeetingTranscriber" / "meetings"))
         self.enterContext(patch("api_keys.require_key", return_value="test"))
         client = self.enterContext(patch.object(api_transcriber, "OpenAI")).return_value
         self.create = client.audio.transcriptions.create
@@ -69,6 +94,42 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(self.s.failure)
         self.create.assert_not_called()
         self.assertIsNone(self.s.path)
+
+
+class FirstRunTests(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "MeetingTranscriber" / "meetings"
+        self.enterContext(patch.object(app, "OUTPUT", folder))
+        self.enterContext(patch.object(app.sd, "query_devices", return_value=[]))
+        self.enterContext(patch("api_keys.load", return_value=app.api_keys.Credential("")))
+        self.enterContext(patch("backup.settings", return_value=None))
+        self.audio = self.enterContext(patch.object(app, "output_warning", return_value="ミュート中"))
+        self.root = app.tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.assertFalse(folder.parent.exists())
+        self.ui = app.TranscriberApp(self.root)
+
+    def test_creates_missing_parents_and_recreates_on_open(self):
+        self.assertTrue(app.OUTPUT.is_dir())
+        app.OUTPUT.rmdir()
+        app.OUTPUT.parent.rmdir()
+        with patch("app.os.startfile") as start:
+            self.ui.folder()
+            start.assert_called_once_with(str(app.OUTPUT))
+        self.assertTrue(app.OUTPUT.is_dir())
+
+    def test_warning_tracks_source_and_unmute(self):
+        self.assertIn("ミュート", self.ui.output_notice.cget("text"))
+        self.ui.source.set(app.MIC)
+        self.ui.configure()
+        self.assertFalse(self.ui.output_notice.cget("text"))
+        self.ui.source.set(app.PC)
+        self.ui.configure()
+        self.assertIn("ミュート", self.ui.output_notice.cget("text"))
+        self.audio.return_value = ""
+        self.ui.check_audio()
+        self.assertFalse(self.ui.output_notice.cget("text"))
 
 
 if __name__ == "__main__":

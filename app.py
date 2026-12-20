@@ -18,6 +18,7 @@ import numpy as np
 import sounddevice as sd
 import webrtcvad
 import api_keys
+from output_audio import output_warning
 from key_dialog import KeyDialog
 
 FROZEN = getattr(sys, "frozen", False)
@@ -27,6 +28,10 @@ RATE = 16000
 BLOCK = 0.2
 PC, MIC = "PC再生音声", "マイク"
 BOTH = "PC再生音声 ＋ マイク"
+
+
+def ensure_output():
+    OUTPUT.mkdir(parents=True, exist_ok=True)
 
 
 class Speech:
@@ -169,7 +174,7 @@ class Session:
     def run(self):
         self.model = None
         try:
-            OUTPUT.mkdir(exist_ok=True)
+            ensure_output()
             if self.cloud:
                 from api_transcriber import APITranscriber
                 self.model = APITranscriber(self.name)
@@ -199,7 +204,7 @@ class Session:
 class TranscriberApp:
     def __init__(self, root):
         self.root = root
-        root.title("音声文字起こし")
+        root.title("音声文字起こし v1.0.1")
         root.geometry("940x690")
         self.events = queue.Queue()
         self.session = None
@@ -260,6 +265,7 @@ class TranscriberApp:
             widget.pack(anchor="w", pady=2)
             return widget
         self.key_notice = label("#a52a2a")
+        self.output_notice = label("#a52a2a")
         self.notice = label("#854500")
         self.status = label("#065b55")
         self.status.config(text="待機中")
@@ -269,7 +275,9 @@ class TranscriberApp:
         self.text = tk.Text(panel, wrap="word", font=("Yu Gothic UI", 11), padx=10, pady=8)
         self.text.pack(fill="both", expand=True, pady=6)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        self.prepare_output()
         self.configure()
+        root.after(2000, self.check_audio)
         self.check_expiry()
         root.after(80, self.poll)
 
@@ -312,11 +320,27 @@ class TranscriberApp:
         self.refresh_key()
         self.root.after(60000, self.check_expiry)
 
+    def prepare_output(self):
+        try:
+            ensure_output()
+        except OSError:
+            messagebox.showerror("保存先エラー", f"保存先を作成できません。書き込み権限を確認してください。\n{OUTPUT}")
+            return False
+        return True
+
     def folder(self):
-        OUTPUT.mkdir(exist_ok=True)
-        os.startfile(str(OUTPUT))
+        if self.prepare_output():
+            os.startfile(str(OUTPUT))
+
+    def refresh_audio(self):
+        self.output_notice.config(text="" if self.source.get() == MIC else output_warning())
+
+    def check_audio(self):
+        self.refresh_audio()
+        self.root.after(2000, self.check_audio)
 
     def configure(self, event=None):
+        self.refresh_audio()
         self.mic.config(state="disabled" if self.source.get() == PC else "readonly")
         cloud = self.model.get().startswith("gpt-")
         if event is not None and event.widget == self.model:
@@ -334,6 +358,9 @@ class TranscriberApp:
     def start(self):
         if self.session or self.generating:
             return
+        if not self.prepare_output():
+            return
+        self.refresh_audio()
         if not self.model.get().startswith("gpt-") and not find_spec("faster_whisper"):
             messagebox.showinfo("ローカル認識の追加", "アプリを閉じて Setup-Local.cmd を実行し、Start.cmd で起動してください。")
             return
